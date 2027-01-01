@@ -221,15 +221,41 @@ function isSameDay(d1, d2){
   return d1 && d2 && d1.getFullYear()===d2.getFullYear() && d1.getMonth()===d2.getMonth() && d1.getDate()===d2.getDate();
 }
 
-let activeMonths = new Set(); // empty = all
+let activeMonths = new Set(); // month names; empty = all
+let activeYears = new Set();  // years; empty = all
+
+function presentYears(){ return [...new Set(MONTH_ORDER.map(k => monthParts(k).year))]; }
+function presentMonthNames(){
+  const keys = MONTH_ORDER.filter(k => !activeYears.size || activeYears.has(monthParts(k).year));
+  return MONTH_NAMES.filter(n => keys.some(k => k.startsWith(n + ' ')));
+}
+function periodMatches(key){
+  if(!activeYears.size && !activeMonths.size) return true;
+  if(!key) return false;
+  const [name, year] = key.split(' ');
+  return (!activeYears.size || activeYears.has(Number(year))) && (!activeMonths.size || activeMonths.has(name));
+}
+function renderPeriodChips(){
+  const chip = (on, call, text) => `<span class="month-chip${on ? ' active' : ''}" onclick="${call}">${text}</span>`;
+  document.getElementById('yearChips').innerHTML = presentYears().map(y => chip(activeYears.has(y), `toggleYear(${y})`, y)).join('');
+  document.getElementById('monthChips').innerHTML = presentMonthNames().map(m => chip(activeMonths.has(m), `toggleMonth('${m}')`, m)).join('');
+}
+function toggleYear(y){
+  activeYears.has(y) ? activeYears.delete(y) : activeYears.add(y);
+  const available = presentMonthNames();
+  const kept = [...activeMonths].filter(m => available.includes(m));
+  // if none of the chosen months exist in these years, pick the latest one
+  activeMonths = new Set(kept.length || !activeMonths.size ? kept : available.slice(-1));
+  renderPeriodChips();
+  applyFilters();
+}
 
 function initFilters(){
-  // Month chips
-  const monthsPresent = MONTH_ORDER.filter(m => invoicesByMonth.has(m));
-  const latestMonth = monthsPresent[monthsPresent.length-1];
-  activeMonths = latestMonth ? new Set([latestMonth]) : new Set(); // default to current/latest month only
-  const chipWrap = document.getElementById('monthChips');
-  chipWrap.innerHTML = monthsPresent.map(m => `<span class="month-chip${activeMonths.has(m) ? ' active' : ''}" data-month="${m}" onclick="toggleMonth('${m}')">${m}</span>`).join('');
+  // Year and month chips: default to the latest month of the latest year
+  const latest = MONTH_ORDER[MONTH_ORDER.length-1];
+  activeYears = latest ? new Set([monthParts(latest).year]) : new Set();
+  activeMonths = latest ? new Set([latest.split(' ')[0]]) : new Set();
+  renderPeriodChips();
 
   // Payment modes
   const payments = [...new Set(RAW.invoices.map(r => cleanPayment(r['Payment Mode'])).filter(Boolean))];
@@ -261,17 +287,15 @@ function initFilters(){
 }
 
 function toggleMonth(m){
-  if(activeMonths.has(m)) activeMonths.delete(m);
-  else activeMonths.add(m);
-  document.querySelectorAll('.month-chip').forEach(chip => {
-    chip.classList.toggle('active', activeMonths.has(chip.dataset.month));
-  });
+  activeMonths.has(m) ? activeMonths.delete(m) : activeMonths.add(m);
+  renderPeriodChips();
   applyFilters();
 }
 
 function resetSalesFilters(){
   activeMonths = new Set();
-  document.querySelectorAll('.month-chip').forEach(chip => chip.classList.remove('active'));
+  activeYears = new Set();
+  renderPeriodChips();
   document.getElementById('filterSaleType').value = 'All';
   document.getElementById('filterPayment').value = 'All';
   document.getElementById('filterFrom').value = '';
@@ -297,7 +321,7 @@ function applyFilters(){
   const toDate = toVal ? new Date(toVal) : null;
 
   const filteredInvoices = RAW.invoices.filter(r => {
-    if(activeMonths.size && !activeMonths.has(r['Month'])) return false;
+    if(!periodMatches(r['Month'])) return false;
     if(saleType !== 'All' && cleanSaleType(r['Sale Type']) !== saleType) return false;
     if(payment !== 'All' && cleanPayment(r['Payment Mode']) !== payment) return false;
     const d = parseInvoiceDate(r['Date']);
@@ -307,7 +331,7 @@ function applyFilters(){
   });
 
   const filteredItems = RAW.items.filter(r => {
-    if(activeMonths.size && !activeMonths.has(r['Month'])) return false;
+    if(!periodMatches(r['Month'])) return false;
     if(saleType !== 'All' && cleanSaleType(r['Sale Type']) !== saleType) return false;
     return true;
   });
@@ -329,7 +353,7 @@ function applyFilters(){
   document.getElementById('salesResultNote').textContent =
     `Showing ${filteredInvoices.length} of ${RAW.invoices.length} invoices, ${filteredItems.length} of ${RAW.items.length} line items`;
 
-  const monthLabel = activeMonths.size ? [...activeMonths].join(', ') : 'All months';
+  const monthLabel = `${activeMonths.size ? [...activeMonths].join(', ') : 'All months'} | ${activeYears.size ? [...activeYears].join(', ') : 'All years'}`;
   const summaryParts = [monthLabel];
   if(saleType !== 'All') summaryParts.push(saleType);
   if(payment !== 'All') summaryParts.push(payment);
